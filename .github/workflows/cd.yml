@@ -1,0 +1,42 @@
+# OPTIONAL (the brief says CD is optional on Azure for Students).
+# Enable it by creating the repository variable AZURE_CD_ENABLED=true and the
+# OIDC settings described in the README (section "Optional: CD pipeline").
+name: CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # OIDC login to Azure, no client secret stored
+  contents: read
+
+jobs:
+  deploy:
+    if: vars.AZURE_CD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ${{ vars.ACR_LOGIN_SERVER }}/spinspot:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and push to ACR
+        run: |
+          az acr login --name "${{ vars.ACR_NAME }}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Roll out new image
+        run: |
+          az containerapp update -g "${{ vars.RESOURCE_GROUP }}" \
+            -n "${{ vars.CONTAINER_APP_NAME }}" --image "$IMAGE"
+          az containerapp job update -g "${{ vars.RESOURCE_GROUP }}" \
+            -n "${{ vars.CONTAINER_JOB_NAME }}" --image "$IMAGE"

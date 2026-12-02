@@ -1,0 +1,7 @@
+flask~=3.1
+gunicorn~=23.0
+azure-identity~=1.19
+azure-storage-blob~=12.24
+azure-data-tables~=12.6
+azure-monitor-opentelemetry~=1.6
+tzdata>=2024.1

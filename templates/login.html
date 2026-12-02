@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · {{ app_name }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="app">
+    <section class="hero-login">
+      <div class="hero-badge">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="9" y="5" width="30" height="35" rx="5" fill="#f4f6f9" stroke="#c9d2dd"/><rect x="9" y="5" width="30" height="8" rx="4" fill="#e4e9f0"/><circle cx="15" cy="9" r="1.6" fill="var(--accent)"/><rect x="26" y="8" width="9" height="2.4" rx="1.2" fill="#c9d2dd"/><circle cx="24" cy="26" r="9.5" fill="#fff" stroke="#9fb0c3" stroke-width="2"/><circle cx="24" cy="26" r="6.5" fill="var(--soft)"/><path d="M18.5 27.5c2-1.6 3.6 1.4 5.5 0s3.6 1.4 5.5 0" stroke="var(--accent)" stroke-width="1.6" fill="none"/></svg>
+      </div>
+      <h1 class="brand">{{ app_name }}</h1>
+      <p class="tagline">See which washers and dryers are free<br>before you go down 🧺</p>
+    </section>
+
+    <form class="card login-card" method="post" action="{{ url_for('login') }}" novalidate>
+      <div class="strip"></div>
+      <h2>Welcome!</h2>
+
+      {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+
+      <label for="name">First name</label>
+      <input id="name" name="name" autocomplete="given-name" maxlength="30" required
+             placeholder="Sara" value="{{ form.name or '' }}">
+
+      <label for="apartment">Apartment</label>
+      <input id="apartment" name="apartment" maxlength="4" required autocapitalize="characters"
+             placeholder="B12" value="{{ form.apartment or '' }}">
+
+      <label for="code">Residence code</label>
+      <input id="code" name="code" type="password" inputmode="numeric" autocomplete="off" required
+             placeholder="••••••">
+      <p class="field-hint">Posted on the door of every laundry room.</p>
+
+      <fieldset class="colour-pick">
+        <legend>Your colour</legend>
+        {% for value, label in [("pink", "Pink"), ("blue", "Blue"), ("green", "Green"), ("none", "No colour")] %}
+        <label class="colour {{ value }}">
+          <input type="radio" name="theme" value="{{ value }}" {{ 'checked' if theme == value }}>
+          <span>{{ label }}</span>
+        </label>
+        {% endfor %}
+      </fieldset>
+
+      <button class="primary-btn" type="submit">Sign in</button>
+    </form>
+
+    <footer>{{ app_name }} · residence laundry rooms</footer>
+  </main>
+
+  <script>
+    // Preview the chosen colour right away
+    document.querySelectorAll('input[name="theme"]').forEach((radio) =>
+      radio.addEventListener("change", () => (document.documentElement.dataset.theme = radio.value)));
+  </script>
+</body>
+</html>

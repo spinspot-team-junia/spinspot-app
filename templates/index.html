@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ app_name }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="app">
+    <header class="top">
+      <a class="home" href="/" aria-label="Home">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 11 12 3l9 8"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>
+      </a>
+      <div class="top-right">
+        <span class="welcome">Welcome, <b>{{ user.name }}</b>!</span>
+        <button class="avatar" id="avatar" aria-label="My account"><span>{{ user.name[0] }}</span></button>
+      </div>
+    </header>
+    <form id="logout-form" method="post" action="{{ url_for('logout') }}" hidden></form>
+
+    <h1>Room Status</h1>
+    <form class="room" method="get">
+      <label for="room">🏢 Room:</label>
+      <select id="room" name="room" onchange="this.form.submit()">
+        {% for id, r in rooms.items() %}
+        <option value="{{ id }}" {{ 'selected' if id == room_id }}>{{ r.name }}</option>
+        {% endfor %}
+      </select>
+    </form>
+
+    <h2>Washers</h2>
+    <div class="grid" id="washers"></div>
+
+    <h2>Dryers</h2>
+    <div class="grid" id="dryers"></div>
+
+    <p class="hint">Tap a free machine to start it · tap 🔔 to get a reminder when it's done.</p>
+
+    <!-- Usage report written every hour by the reporter job (Blob Storage) -->
+    <section class="card usage">
+      <div class="strip"></div>
+      <h2>Best time to come</h2>
+      {% if usage and usage.total_cycles %}
+      <p class="usage-sub">Quiet hours: <b>{% for h in usage.quiet_hours %}{{ "%02d" % h }}:00{{ ", " if not loop.last }}{% endfor %}</b>
+        · busiest at <b>{{ "%02d" % usage.busiest_hour }}:00</b></p>
+      {% set peak = usage.hours | map(attribute="cycles") | max %}
+      <div class="bars" role="img" aria-label="Cycles started per hour, last {{ 7 }} days">
+        {% for h in usage.hours %}
+        <div class="bar" title="{{ '%02d' % h.hour }}:00 · {{ h.cycles }} cycles">
+          <span style="height: {{ (h.cycles / peak * 100) | round | int if peak else 0 }}%"></span>
+          <small>{{ h.hour if h.hour % 3 == 2 else "" }}</small>
+        </div>
+        {% endfor %}
+      </div>
+      <p class="usage-foot">{{ usage.total_cycles }} cycles in the last 7 days · updated every hour</p>
+      {% else %}
+      <p class="usage-sub">Not enough data yet. Start a few machines and come back in an hour!</p>
+      {% endif %}
+    </section>
+
+    <footer>{{ app_name }} · residence laundry rooms</footer>
+  </main>
+
+  <!-- Bottom sheet -->
+  <div class="sheet-backdrop" id="sheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <h3 id="sheet-title"></h3>
+      <p id="sheet-sub" class="sheet-sub"></p>
+      <div id="sheet-actions" class="sheet-actions"></div>
+      <button class="ghost" id="sheet-close">Cancel</button>
+    </div>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+
+  <script>
+    const ROOM = {{ room_id | tojson }};
+    let machines = {{ status | tojson }};
+    let fetchedAt = Date.now();
+    const reminders = {};
+
+    const ICONS = {
+      washer: '<svg viewBox="0 0 48 48"><ellipse cx="24" cy="42" rx="17" ry="3" fill="#0000000d"/><rect x="9" y="5" width="30" height="35" rx="5" fill="#f4f6f9" stroke="#c9d2dd"/><rect x="9" y="5" width="30" height="8" rx="4" fill="#e4e9f0"/><circle cx="15" cy="9" r="1.6" fill="var(--accent)"/><rect x="26" y="8" width="9" height="2.4" rx="1.2" fill="#c9d2dd"/><circle cx="24" cy="26" r="9.5" fill="#fff" stroke="#9fb0c3" stroke-width="2"/><circle cx="24" cy="26" r="6.5" fill="var(--soft)"/><path d="M18.5 27.5c2-1.6 3.6 1.4 5.5 0s3.6 1.4 5.5 0" stroke="var(--accent)" stroke-width="1.6" fill="none"/></svg>',
+      dryer: '<svg viewBox="0 0 48 48"><ellipse cx="24" cy="42" rx="17" ry="3" fill="#0000000d"/><rect x="9" y="5" width="30" height="35" rx="5" fill="#f4f6f9" stroke="#c9d2dd"/><rect x="9" y="5" width="30" height="8" rx="4" fill="#e4e9f0"/><circle cx="15" cy="9" r="1.6" fill="var(--accent)"/><circle cx="20" cy="9" r="1.6" fill="#c9d2dd"/><circle cx="24" cy="26" r="9.5" fill="#2c3e57" stroke="#9fb0c3" stroke-width="2"/><path d="M20 23c1.5 1 1.5 2.5 0 3.5s-1.5 2.5 0 3.5M24 22c1.5 1 1.5 2.5 0 3.5s-1.5 2.5 0 3.5M28 23c1.5 1 1.5 2.5 0 3.5s-1.5 2.5 0 3.5" stroke="#fff" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>',
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const escapeHtml = (t) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    function remaining(m) {
+      const left = m.remaining_seconds - Math.floor((Date.now() - fetchedAt) / 1000);
+      return Math.max(left, 0);
+    }
+
+    function render() {
+      for (const kind of ["washer", "dryer"]) {
+        const box = $(kind + "s");
+        box.innerHTML = "";
+        for (const m of machines.filter((x) => x.kind === kind)) {
+          const left = remaining(m);
+          const free = m.available || left === 0;
+          const card = document.createElement("button");
+          card.className = "machine" + (free ? " free" : " busy") + (!free && m.mine ? " mine" : "");
+          card.innerHTML = `
+            <span class="icon">${ICONS[kind]}</span>
+            <span class="txt">
+              <span class="name">${m.name}</span>
+              <span class="status">${free ? "Available" : Math.ceil(left / 60) + " min left"}</span>
+              ${free ? "" : `<span class="by">by ${m.mine ? "you" : escapeHtml(m.started_by_name || "a resident")}</span>`}
+            </span>
+            ${free ? "" : `<span class="bell ${reminders[m.id] ? "on" : ""}" title="Remind me">🔔</span>`}`;
+          card.addEventListener("click", (e) => {
+            if (e.target.classList.contains("bell")) return toggleReminder(m);
+            free ? openStart(m) : openBusy(m);
+          });
+          box.appendChild(card);
+        }
+      }
+    }
+
+    async function call(url, body) {
+      const res = await fetch(url, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (res.status === 401) { window.location = "/login"; return; }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Something went wrong");
+      return data;
+    }
+
+    function update(data) {
+      machines = data.machines;
+      fetchedAt = Date.now();
+      render();
+    }
+
+    async function refresh() {
+      try { update(await call(`/api/rooms/${ROOM}`)); } catch (e) { /* keep last state */ }
+    }
+
+    function toast(text) {
+      const t = $("toast");
+      t.textContent = text;
+      t.hidden = false;
+      clearTimeout(t._h);
+      t._h = setTimeout(() => (t.hidden = true), 3500);
+    }
+
+    // ---------- bottom sheet ----------
+    function openSheet(title, sub, buttons) {
+      $("sheet-title").textContent = title;
+      $("sheet-sub").textContent = sub;
+      const box = $("sheet-actions");
+      box.innerHTML = "";
+      for (const b of buttons) {
+        const el = document.createElement("button");
+        el.className = b.className || "primary";
+        el.innerHTML = b.label;
+        el.addEventListener("click", async () => {
+          closeSheet();
+          try { await b.action(); } catch (e) { toast(e.message); refresh(); }
+        });
+        box.appendChild(el);
+      }
+      $("sheet").hidden = false;
+    }
+    function closeSheet() { $("sheet").hidden = true; }
+    $("sheet-close").addEventListener("click", closeSheet);
+    $("sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
+
+    function openStart(m) {
+      openSheet(`Start ${m.name}`, "Choose a program:", m.programs.map((p) => ({
+        label: `<b>${p.label}</b><span>${p.minutes} min</span>`,
+        action: async () => {
+          update(await call(`/api/rooms/${ROOM}/machines/${m.id}/start`, { minutes: p.minutes }));
+          toast(`${m.name} started for ${p.minutes} min 🧺`);
+        },
+      })));
+    }
+
+    function openBusy(m) {
+      const left = Math.ceil(remaining(m) / 60);
+      const who = m.mine ? "you" : (m.started_by_name || "a resident");
+      const buttons = [
+        { label: reminders[m.id] ? "🔕 Cancel my reminder" : "🔔 Remind me when it's done",
+          action: async () => toggleReminder(m) },
+      ];
+      if (m.mine) buttons.push({ label: "Mark as finished", className: "secondary",
+        action: async () => { update(await call(`/api/rooms/${ROOM}/machines/${m.id}/stop`, {})); toast(`${m.name} is free`); } });
+      openSheet(m.name, `${m.program} · ${left} min left · started by ${who}`, buttons);
+    }
+
+    // ---------- reminders (in the browser, while the page is open) ----------
+    async function toggleReminder(m) {
+      if (reminders[m.id]) {
+        clearTimeout(reminders[m.id]);
+        delete reminders[m.id];
+        toast("Reminder cancelled");
+        return render();
+      }
+      if ("Notification" in window && Notification.permission === "default") {
+        try { await Notification.requestPermission(); } catch (e) {}
+      }
+      reminders[m.id] = setTimeout(() => {
+        delete reminders[m.id];
+        const text = `${m.name} is done! 🧺`;
+        if ("Notification" in window && Notification.permission === "granted") new Notification(text);
+        toast(text);
+        refresh();
+      }, remaining(m) * 1000);
+      toast(`We'll remind you in ${Math.ceil(remaining(m) / 60)} min (keep this page open)`);
+      render();
+    }
+
+    // ---------- account: colour + log out ----------
+    const THEME_LABEL = { pink: "Pink", blue: "Blue", green: "Green", none: "No colour" };
+    function setTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      call("/theme", { theme }).catch(() => {});
+    }
+    $("avatar").addEventListener("click", () => {
+      const current = document.documentElement.dataset.theme;
+      const others = Object.keys(THEME_LABEL).filter((t) => t !== current);
+      openSheet({{ user.name | tojson }}, {{ ("Apartment " ~ user.apartment) | tojson }}, [
+        ...others.map((t) => ({
+          label: `<span class="swatch-dot ${t}"></span>${t === "none" ? "Remove colour" : "Switch to " + THEME_LABEL[t]}`,
+          className: "secondary", action: async () => setTheme(t),
+        })),
+        { label: "Log out", className: "secondary", action: async () => $("logout-form").submit() },
+      ]);
+    });
+
+    render();
+    setInterval(render, 15000);   // countdown
+    setInterval(refresh, 30000);  // other residents' changes
+  </script>
+</body>
+</html>
